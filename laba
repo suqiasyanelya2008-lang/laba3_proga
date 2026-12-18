@@ -1,0 +1,1329 @@
+#include <iostream>
+#include <string>
+#include <vector>
+#include <fstream>
+#include <iomanip>
+#include <chrono>
+#include <limits>
+#include <clocale>
+
+using namespace std;
+
+const int MAX_WORDS = 50;
+const int MAX_WORD_LENGTH = 10;
+
+// ------------------------------------------------------------
+// 1. Ручная обработка символов
+// ------------------------------------------------------------
+
+bool isLatinLetter(char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+bool isDigitChar(char c) {
+    return c >= '0' && c <= '9';
+}
+
+bool isWordChar(char c) {
+    return isLatinLetter(c) || isDigitChar(c);
+}
+
+bool isSpaceChar(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+// В рамках задания считаем знаками препинания распространённые ASCII-символы.
+bool isPunctuation(char c) {
+    const string punctuation = ".,!?;:-()[]{}\"'`@#$%^&*_+=/\\|<>~";
+    for (int i = 0; i < static_cast<int>(punctuation.length()); ++i) {
+        if (punctuation[i] == c) {
+            return true;
+        }
+    }
+    return false;
+}
+
+char toLowerLatin(char c) {
+    if (c >= 'A' && c <= 'Z') {
+        return static_cast<char>(c - 'A' + 'a');
+    }
+    return c;
+}
+
+char toUpperLatin(char c) {
+    if (c >= 'a' && c <= 'z') {
+        return static_cast<char>(c - 'a' + 'A');
+    }
+    return c;
+}
+
+// ------------------------------------------------------------
+// 2. Чтение исходного текста
+// ------------------------------------------------------------
+
+string readFromKeyboard() {
+    string text;
+    cout << "Введите последовательность (в конце должна стоять точка):\n> ";
+    getline(cin, text);
+    return text;
+}
+
+bool readFromFile(string& text) {
+    string fileName;
+    cout << "Введите путь к текстовому файлу: ";
+    getline(cin, fileName);
+
+    ifstream inputFile(fileName.c_str());
+    if (!inputFile.is_open()) {
+        cout << "Не удалось открыть файл.\n";
+        return false;
+    }
+
+    string line;
+    while (getline(inputFile, line)) {
+        if (text.length() > 0) {
+            text += ' ';
+        }
+        text += line;
+    }
+
+    inputFile.close();
+    return true;
+}
+
+// ------------------------------------------------------------
+// 3. Очистка текста и ручное разбиение на слова
+// ------------------------------------------------------------
+
+void extractWords(const string& text, vector<string>& words) {
+    words.clear();
+    string currentWord;
+
+    for (int i = 0; i < static_cast<int>(text.length()); ++i) {
+        char c = text[i];
+
+        if (isWordChar(c)) {
+            currentWord += c;
+        } else {
+            if (currentWord.length() > 0) {
+                words.push_back(currentWord);
+                currentWord = "";
+            }
+        }
+    }
+
+    if (currentWord.length() > 0) {
+        words.push_back(currentWord);
+    }
+}
+
+bool normalizeText(const string& source,
+                   string& normalizedText,
+                   vector<string>& words,
+                   string& errorMessage) {
+    normalizedText = "";
+    words.clear();
+
+    // Проверяем исходную строку ДО нормализации: точка должна быть введена
+    // пользователем, а не автоматически добавлена программой.
+    // Пробелы после точки допускаются и будут удалены при обработке.
+    int lastNonSpace = static_cast<int>(source.length()) - 1;
+    while (lastNonSpace >= 0 && isSpaceChar(source[lastNonSpace])) {
+        --lastNonSpace;
+    }
+
+    if (lastNonSpace < 0) {
+        errorMessage = "Строка не содержит слов. Введите текст, заканчивающийся точкой.";
+        return false;
+    }
+
+    if (source[lastNonSpace] != '.') {
+        errorMessage = "В конце последовательности должна стоять точка. "
+                       "Добавьте '.' и повторите ввод.";
+        return false;
+    }
+
+    bool insideWord = false;
+
+    for (int i = 0; i < static_cast<int>(source.length());) {
+        char c = source[i];
+
+        if (isWordChar(c)) {
+            // В начале слова делаем первую букву прописной,
+            // остальные буквы — строчными. Цифры не меняем.
+            if (!insideWord) {
+                if (isLatinLetter(c)) {
+                    c = toUpperLatin(c);
+                }
+                insideWord = true;
+            } else if (isLatinLetter(c)) {
+                c = toLowerLatin(c);
+            }
+
+            normalizedText += c;
+            ++i;
+        } else if (isSpaceChar(c)) {
+            insideWord = false;
+
+            // Несколько пробелов подряд превращаем в один.
+            if (normalizedText.length() > 0 &&
+                normalizedText[normalizedText.length() - 1] != ' ') {
+                normalizedText += ' ';
+            }
+            ++i;
+        } else if (isPunctuation(c)) {
+            insideWord = false;
+
+            // Считываем всю подряд идущую группу знаков препинания.
+            string punctuationGroup;
+            while (i < static_cast<int>(source.length()) &&
+                   isPunctuation(source[i])) {
+                punctuationGroup += source[i];
+                ++i;
+            }
+
+            // Пробел перед знаком препинания удаляем.
+            if (normalizedText.length() > 0 &&
+                normalizedText[normalizedText.length() - 1] == ' ') {
+                normalizedText.pop_back();
+            }
+
+            // Многоточие сохраняем. Любую другую группу знаков
+            // заменяем одним первым знаком этой группы.
+            if (punctuationGroup == "...") {
+                normalizedText += "...";
+            } else {
+                normalizedText += punctuationGroup[0];
+            }
+        } else {
+            errorMessage = "Обнаружен недопустимый символ. Используйте латинские "
+                           "буквы, цифры, пробелы и знаки препинания ASCII.";
+            return false;
+        }
+    }
+
+    // Удаляем пробелы в конце строки.
+    while (normalizedText.length() > 0 &&
+           normalizedText[normalizedText.length() - 1] == ' ') {
+        normalizedText.pop_back();
+    }
+
+    if (normalizedText.length() == 0) {
+        errorMessage = "Строка не содержит слов.";
+        return false;
+    }
+
+    // Исходная строка уже проверена: пользователь ввёл точку в конце.
+    // При сокращении группы знаков пунктуации сохраняем завершающую точку.
+    if (normalizedText[normalizedText.length() - 1] != '.') {
+        if (isPunctuation(normalizedText[normalizedText.length() - 1])) {
+            normalizedText[normalizedText.length() - 1] = '.';
+        } else {
+            // Защитная ветка на случай изменения правил обработки.
+            normalizedText += '.';
+        }
+    }
+
+    extractWords(normalizedText, words);
+
+    if (words.size() < 1 || words.size() > MAX_WORDS) {
+        errorMessage = "Количество слов должно быть от 1 до 50. Сейчас: " +
+                       to_string(words.size()) + ".";
+        return false;
+    }
+
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        if (words[i].length() < 1 || words[i].length() > MAX_WORD_LENGTH) {
+            errorMessage = "Слово №" + to_string(i + 1) +
+                           " должно содержать от 1 до 10 символов. Слово: " +
+                           words[i];
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void printWords(const vector<string>& words) {
+    if (words.size() == 0) {
+        cout << "(нет слов)\n";
+        return;
+    }
+
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        cout << words[i];
+        if (i + 1 < static_cast<int>(words.size())) {
+            cout << ' ';
+        }
+    }
+    cout << '\n';
+}
+
+// ------------------------------------------------------------
+// 4. Вспомогательные функции для заданий над словами
+// ------------------------------------------------------------
+
+bool wordContainsDigit(const string& word) {
+    for (int i = 0; i < static_cast<int>(word.length()); ++i) {
+        if (isDigitChar(word[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool wordContainsLetter(const string& word) {
+    for (int i = 0; i < static_cast<int>(word.length()); ++i) {
+        if (isLatinLetter(word[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int countLetters(const string& word) {
+    int count = 0;
+    for (int i = 0; i < static_cast<int>(word.length()); ++i) {
+        if (isLatinLetter(word[i])) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// Проверяет, встречается ли в слове хотя бы одна буква более одного раза.
+// Сравнение выполняется без учёта регистра: например, "Apple" содержит
+// повторяющуюся букву 'p'. Цифры при проверке игнорируются.
+bool hasRepeatedLetters(const string& word) {
+    bool seen[26] = {false};
+
+    for (int i = 0; i < static_cast<int>(word.length()); ++i) {
+        if (isLatinLetter(word[i])) {
+            char lower = toLowerLatin(word[i]);
+            int index = lower - 'a';
+
+            if (seen[index]) {
+                return true;
+            }
+
+            seen[index] = true;
+        }
+    }
+
+    return false;
+}
+
+bool firstLetterAppearsAgain(const string& word) {
+    // Находим именно первую букву. Перед ней в слове могут стоять цифры.
+    int firstLetterPosition = -1;
+    for (int i = 0; i < static_cast<int>(word.length()); ++i) {
+        if (isLatinLetter(word[i])) {
+            firstLetterPosition = i;
+            break;
+        }
+    }
+
+    if (firstLetterPosition == -1) {
+        return false;
+    }
+
+    char firstLetter = toLowerLatin(word[firstLetterPosition]);
+    for (int i = firstLetterPosition + 1; i < static_cast<int>(word.length()); ++i) {
+        if (toLowerLatin(word[i]) == firstLetter) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int compareWords(const string& a, const string& b) {
+    int minLength = static_cast<int>(a.length());
+    if (static_cast<int>(b.length()) < minLength) {
+        minLength = static_cast<int>(b.length());
+    }
+
+    for (int i = 0; i < minLength; ++i) {
+        char ca = toLowerLatin(a[i]);
+        char cb = toLowerLatin(b[i]);
+
+        if (ca < cb) return -1;
+        if (ca > cb) return 1;
+    }
+
+    if (a.length() < b.length()) return -1;
+    if (a.length() > b.length()) return 1;
+    return 0;
+}
+
+void manualSortWords(vector<string>& words) {
+    // Сортировка пузырьком. Сравнение слов выполняется вручную.
+    for (int i = 0; i < static_cast<int>(words.size()) - 1; ++i) {
+        for (int j = 0; j < static_cast<int>(words.size()) - i - 1; ++j) {
+            if (compareWords(words[j], words[j + 1]) > 0) {
+                string temp = words[j];
+                words[j] = words[j + 1];
+                words[j + 1] = temp;
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// 5. Все задания на выборку слов
+// ------------------------------------------------------------
+
+void runSelectionTasks(const vector<string>& words) {
+    cout << "\n========== 2. ЗАДАНИЯ НА ВЫБОРКУ СЛОВ ==========" << '\n';
+
+    cout << "\n1) Слова в обратном порядке:\n";
+    for (int i = static_cast<int>(words.size()) - 1; i >= 0; --i) {
+        cout << words[i];
+        if (i > 0) cout << ' ';
+    }
+    cout << '\n';
+
+    cout << "\n2) Слова в алфавитном порядке:\n";
+    vector<string> sortedWords = words;
+    manualSortWords(sortedWords);
+    printWords(sortedWords);
+
+    cout << "\n3) Слова, не содержащие цифр:\n";
+    bool found = false;
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        if (!wordContainsDigit(words[i])) {
+            cout << words[i] << ' ';
+            found = true;
+        }
+    }
+    if (!found) cout << "Таких слов нет.";
+    cout << '\n';
+
+    cout << "\n4) Слова, в которых встречаются одинаковые буквы:\n";
+    found = false;
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        if (hasRepeatedLetters(words[i])) {
+            cout << words[i] << ' ';
+            found = true;
+        }
+    }
+    if (!found) cout << "Таких слов нет.";
+    cout << '\n';
+
+    cout << "\n5) Слова, в которых первая буква встречается в этом слове ещё раз:\n";
+    found = false;
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        if (firstLetterAppearsAgain(words[i])) {
+            cout << words[i] << ' ';
+            found = true;
+        }
+    }
+    if (!found) cout << "Таких слов нет.";
+    cout << '\n';
+
+    cout << "\n6) Слова по типу содержащихся символов:\n";
+    cout << "Только буквы: ";
+    found = false;
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        if (wordContainsLetter(words[i]) && !wordContainsDigit(words[i])) {
+            cout << words[i] << ' ';
+            found = true;
+        }
+    }
+    if (!found) cout << "нет";
+
+    cout << "\nТолько цифры: ";
+    found = false;
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        if (!wordContainsLetter(words[i]) && wordContainsDigit(words[i])) {
+            cout << words[i] << ' ';
+            found = true;
+        }
+    }
+    if (!found) cout << "нет";
+
+    cout << "\nБуквы и цифры: ";
+    found = false;
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        if (wordContainsLetter(words[i]) && wordContainsDigit(words[i])) {
+            cout << words[i] << ' ';
+            found = true;
+        }
+    }
+    if (!found) cout << "нет";
+    cout << '\n';
+}
+
+// ------------------------------------------------------------
+// 6. Все задания на преобразование слов
+// ------------------------------------------------------------
+
+vector<string> makeFirstLetterUppercase(const vector<string>& words) {
+    vector<string> result = words;
+
+    for (int i = 0; i < static_cast<int>(result.size()); ++i) {
+        // Ищем первую букву, даже если перед ней в слове стоит цифра.
+        for (int j = 0; j < static_cast<int>(result[i].length()); ++j) {
+            if (isLatinLetter(result[i][j])) {
+                result[i][j] = toUpperLatin(result[i][j]);
+                break;
+            }
+        }
+    }
+    return result;
+}
+
+void printLetterCounts(const vector<string>& words) {
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        cout << words[i] << " — " << countLetters(words[i]) << '\n';
+    }
+}
+
+vector<string> removeSelectedCharacters(const vector<string>& words,
+                                        const string& charactersToRemove) {
+    bool removeCharacter[128] = {false};
+
+    for (int i = 0; i < static_cast<int>(charactersToRemove.length()); ++i) {
+        unsigned char c = static_cast<unsigned char>(charactersToRemove[i]);
+        if (c < 128) {
+            removeCharacter[c] = true;
+            removeCharacter[static_cast<unsigned char>(toLowerLatin(c))] = true;
+            removeCharacter[static_cast<unsigned char>(toUpperLatin(c))] = true;
+        }
+    }
+
+    vector<string> result;
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        string newWord;
+        for (int j = 0; j < static_cast<int>(words[i].length()); ++j) {
+            unsigned char c = static_cast<unsigned char>(words[i][j]);
+            if (c >= 128 || !removeCharacter[c]) {
+                newWord += words[i][j];
+            }
+        }
+        result.push_back(newWord);
+    }
+    return result;
+}
+
+vector<string> replaceDigitsWithLetters(const vector<string>& words) {
+    vector<string> result = words;
+
+    for (int i = 0; i < static_cast<int>(result.size()); ++i) {
+        for (int j = 0; j < static_cast<int>(result[i].length()); ++j) {
+            char c = result[i][j];
+            if (c >= '1' && c <= '9') {
+                // 1 -> a, 2 -> b, ..., 9 -> i.
+                result[i][j] = static_cast<char>('a' + (c - '1'));
+            }
+            // Для цифры 0 соответствия в условии нет, поэтому оставляем её.
+        }
+    }
+    return result;
+}
+
+vector<string> moveDigitsToEnd(const vector<string>& words) {
+    vector<string> result;
+
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        string letters;
+        string digits;
+
+        for (int j = 0; j < static_cast<int>(words[i].length()); ++j) {
+            if (isDigitChar(words[i][j])) {
+                digits += words[i][j];
+            } else {
+                letters += words[i][j];
+            }
+        }
+
+        result.push_back(letters + digits);
+    }
+    return result;
+}
+
+void printWordsVertically(const vector<string>& words) {
+    for (int i = 0; i < static_cast<int>(words.size()); ++i) {
+        cout << words[i] << '\n';
+    }
+}
+
+void printWordsInColumns(const vector<string>& words) {
+    int columnCount = (words.size() <= 20) ? 2 : 3;
+    int rowCount = (static_cast<int>(words.size()) + columnCount - 1) / columnCount;
+
+    vector<int> columnWidths(columnCount, 0);
+
+    // Определяем ширину каждой колонки.
+    for (int column = 0; column < columnCount; ++column) {
+        for (int row = 0; row < rowCount; ++row) {
+            int index = row * columnCount + column;
+            if (index < static_cast<int>(words.size()) &&
+                static_cast<int>(words[index].length()) > columnWidths[column]) {
+                columnWidths[column] = static_cast<int>(words[index].length());
+            }
+        }
+    }
+
+    // Выводим слова слева направо по строкам, выравнивая вправо.
+    for (int row = 0; row < rowCount; ++row) {
+        for (int column = 0; column < columnCount; ++column) {
+            int index = row * columnCount + column;
+            if (index < static_cast<int>(words.size())) {
+                cout << setw(columnWidths[column]) << words[index];
+            } else {
+                cout << setw(columnWidths[column]) << "";
+            }
+
+            if (column + 1 < columnCount) {
+                cout << "    ";
+            }
+        }
+        cout << '\n';
+    }
+}
+
+void runTransformationTasks(const vector<string>& words) {
+    cout << "\n========== 3. ЗАДАНИЯ НА ПРЕОБРАЗОВАНИЕ СЛОВ ==========" << '\n';
+
+    cout << "\n1) Первая буква каждого слова — прописная:\n";
+    printWords(makeFirstLetterUppercase(words));
+
+    cout << "\n2) Количество букв в каждом слове:\n";
+    printLetterCounts(words);
+
+    cout << "\n3) Удаление заданного набора букв и/или цифр:\n";
+    string charactersToRemove;
+    cout << "Введите символы, которые нужно удалить из каждого слова: ";
+    getline(cin, charactersToRemove);
+    vector<string> withoutCharacters = removeSelectedCharacters(words, charactersToRemove);
+    printWords(withoutCharacters);
+    cout << "Пустое слово означает, что из него удалены все символы.\n";
+
+    cout << "\n4) Замена цифр буквами (1 -> a, ..., 9 -> i; 0 не меняется):\n";
+    printWords(replaceDigitsWithLetters(words));
+
+    cout << "\n5) Перенос всех цифр в конец соответствующего слова:\n";
+    printWords(moveDigitsToEnd(words));
+
+    cout << "\n6) Вертикальный вывод слов:\n";
+    printWordsVertically(words);
+
+    cout << "\n7) Вывод в колонки с выравниванием по правому краю:\n";
+    printWordsInColumns(words);
+}
+
+// ------------------------------------------------------------
+// 7. Поиск подстроки: линейный алгоритм
+// ------------------------------------------------------------
+
+vector<int> linearSearchAll(const string& text, const string& pattern) {
+    vector<int> positions;
+    int n = static_cast<int>(text.length());
+    int m = static_cast<int>(pattern.length());
+
+    if (m == 0 || m > n) {
+        return positions;
+    }
+
+    for (int i = 0; i <= n - m; ++i) {
+        int j = 0;
+        while (j < m && text[i + j] == pattern[j]) {
+            ++j;
+        }
+
+        if (j == m) {
+            positions.push_back(i);
+        }
+    }
+
+    return positions;
+}
+
+// ------------------------------------------------------------
+// 8. Поиск подстроки: алгоритм Кнута — Морриса — Пратта (КМП)
+// ------------------------------------------------------------
+
+vector<int> buildPrefixFunction(const string& pattern) {
+    int m = static_cast<int>(pattern.length());
+    vector<int> prefix(m, 0);
+    int matched = 0;
+
+    for (int i = 1; i < m; ++i) {
+        while (matched > 0 && pattern[i] != pattern[matched]) {
+            matched = prefix[matched - 1];
+        }
+
+        if (pattern[i] == pattern[matched]) {
+            ++matched;
+        }
+
+        prefix[i] = matched;
+    }
+
+    return prefix;
+}
+
+vector<int> kmpSearchAll(const string& text, const string& pattern) {
+    vector<int> positions;
+    int n = static_cast<int>(text.length());
+    int m = static_cast<int>(pattern.length());
+
+    if (m == 0 || m > n) {
+        return positions;
+    }
+
+    vector<int> prefix = buildPrefixFunction(pattern);
+    int matched = 0;
+
+    for (int i = 0; i < n; ++i) {
+        while (matched > 0 && text[i] != pattern[matched]) {
+            matched = prefix[matched - 1];
+        }
+
+        if (text[i] == pattern[matched]) {
+            ++matched;
+        }
+
+        if (matched == m) {
+            positions.push_back(i - m + 1);
+            // Не сбрасываем matched в ноль: так находятся перекрывающиеся вхождения.
+            matched = prefix[matched - 1];
+        }
+    }
+
+    return positions;
+}
+
+// ------------------------------------------------------------
+// 9. Поиск подстроки: алгоритм Бойера — Мура
+//    Используются эвристики плохого символа и хорошего суффикса.
+// ------------------------------------------------------------
+
+void preprocessStrongSuffix(const string& pattern,
+                            vector<int>& shift,
+                            vector<int>& borderPosition) {
+    int m = static_cast<int>(pattern.length());
+    int i = m;
+    int j = m + 1;
+
+    borderPosition[i] = j;
+
+    while (i > 0) {
+        while (j <= m && pattern[i - 1] != pattern[j - 1]) {
+            if (shift[j] == 0) {
+                shift[j] = j - i;
+            }
+            j = borderPosition[j];
+        }
+
+        --i;
+        --j;
+        borderPosition[i] = j;
+    }
+}
+
+void preprocessCase2(int m,
+                     vector<int>& shift,
+                     const vector<int>& borderPosition) {
+    int j = borderPosition[0];
+
+    for (int i = 0; i <= m; ++i) {
+        if (shift[i] == 0) {
+            shift[i] = j;
+        }
+
+        if (i == j) {
+            j = borderPosition[j];
+        }
+    }
+}
+
+vector<int> boyerMooreSearchAll(const string& text, const string& pattern) {
+    vector<int> positions;
+    int n = static_cast<int>(text.length());
+    int m = static_cast<int>(pattern.length());
+
+    if (m == 0 || m > n) {
+        return positions;
+    }
+
+    // Таблица последнего вхождения каждого ASCII-символа в образце.
+    int lastOccurrence[256];
+    for (int i = 0; i < 256; ++i) {
+        lastOccurrence[i] = -1;
+    }
+    for (int i = 0; i < m; ++i) {
+        lastOccurrence[static_cast<unsigned char>(pattern[i])] = i;
+    }
+
+    // Таблицы для эвристики хорошего суффикса.
+    vector<int> shift(m + 1, 0);
+    vector<int> borderPosition(m + 1, 0);
+    preprocessStrongSuffix(pattern, shift, borderPosition);
+    preprocessCase2(m, shift, borderPosition);
+
+    int start = 0;
+    while (start <= n - m) {
+        int j = m - 1;
+
+        // Сравниваем образец с текстом справа налево.
+        while (j >= 0 && pattern[j] == text[start + j]) {
+            --j;
+        }
+
+        if (j < 0) {
+            positions.push_back(start);
+            start += shift[0];
+        } else {
+            unsigned char badCharacter =
+                static_cast<unsigned char>(text[start + j]);
+            int badCharacterShift = j - lastOccurrence[badCharacter];
+            if (badCharacterShift < 1) {
+                badCharacterShift = 1;
+            }
+
+            int goodSuffixShift = shift[j + 1];
+            int move = badCharacterShift;
+            if (goodSuffixShift > move) {
+                move = goodSuffixShift;
+            }
+
+            start += move;
+        }
+    }
+
+    return positions;
+}
+
+// ------------------------------------------------------------
+// 10. Вывод найденных позиций и сравнение результатов
+// ------------------------------------------------------------
+
+void printPositions(const vector<int>& positions) {
+    if (positions.size() == 0) {
+        cout << "совпадений нет";
+        return;
+    }
+
+    for (int i = 0; i < static_cast<int>(positions.size()); ++i) {
+        // Переводим внутреннюю нумерацию с нуля в привычную нумерацию с единицы.
+        cout << positions[i] + 1;
+        if (i + 1 < static_cast<int>(positions.size())) {
+            cout << ", ";
+        }
+    }
+}
+
+bool vectorsAreEqual(const vector<int>& a, const vector<int>& b) {
+    if (a.size() != b.size()) return false;
+
+    for (int i = 0; i < static_cast<int>(a.size()); ++i) {
+        if (a[i] != b[i]) return false;
+    }
+    return true;
+}
+
+// ------------------------------------------------------------
+// 11. Измерение времени трёх алгоритмов
+// ------------------------------------------------------------
+
+using SearchFunction = vector<int> (*)(const string&, const string&);
+
+volatile unsigned long long benchmarkSink = 0;
+
+double measureAverageMicroseconds(SearchFunction searchFunction,
+                                  const string& text,
+                                  const string& pattern,
+                                  int repetitions) {
+    unsigned long long totalMatches = 0;
+    chrono::steady_clock::time_point startTime = chrono::steady_clock::now();
+
+    for (int i = 0; i < repetitions; ++i) {
+        vector<int> result = searchFunction(text, pattern);
+        totalMatches += result.size();
+    }
+
+    chrono::steady_clock::time_point finishTime = chrono::steady_clock::now();
+    benchmarkSink = benchmarkSink + totalMatches;
+
+    double totalMicroseconds =
+        chrono::duration<double, micro>(finishTime - startTime).count();
+    return totalMicroseconds / repetitions;
+}
+
+string makePrefix(const string& source, int length) {
+    string result;
+    for (int i = 0; i < length && i < static_cast<int>(source.length()); ++i) {
+        result += source[i];
+    }
+    return result;
+}
+
+void addUniquePattern(vector<string>& patterns, const string& candidate) {
+    if (candidate.length() == 0) return;
+
+    for (int i = 0; i < static_cast<int>(patterns.size()); ++i) {
+        if (patterns[i] == candidate) {
+            return;
+        }
+    }
+
+    patterns.push_back(candidate);
+}
+
+string repeatText(const string& text, int repetitions) {
+    string result;
+    for (int i = 0; i < repetitions; ++i) {
+        if (i > 0) result += ' ';
+        result += text;
+    }
+    return result;
+}
+
+void runBenchmark(const string& text, const string& userPattern) {
+    cout << "\n========== 5. СРАВНЕНИЕ СКОРОСТИ ПОИСКА ==========" << '\n';
+    cout << "Время указано в микросекундах (мкс), усреднено по нескольким запускам.\n";
+
+    vector<string> patterns;
+    int m = static_cast<int>(userPattern.length());
+
+    // Берём короткие префиксы пользовательского образца и сам образец.
+    addUniquePattern(patterns, makePrefix(userPattern, 1));
+    if (m > 2) {
+        int middleLength = m / 2;
+        if (middleLength < 2) middleLength = 2;
+        addUniquePattern(patterns, makePrefix(userPattern, middleLength));
+    }
+    addUniquePattern(patterns, userPattern);
+
+    // Если пользователь ввёл очень короткий образец, добавляем образцы
+    // из самого текста, чтобы сравнение всё равно включало разные длины.
+    if (patterns.size() < 3 && text.length() >= 3) {
+        addUniquePattern(patterns, makePrefix(text, 3));
+    }
+    if (patterns.size() < 4 && text.length() >= 6) {
+        addUniquePattern(patterns, makePrefix(text, 6));
+    }
+
+    const int textMultipliers[] = {1, 10, 50};
+
+    for (int sizeIndex = 0; sizeIndex < 3; ++sizeIndex) {
+        string testText = repeatText(text, textMultipliers[sizeIndex]);
+
+        cout << "\nДлина текста: " << testText.length()
+             << " символов (увеличение исходного текста в "
+             << textMultipliers[sizeIndex] << " раз).\n";
+        cout << left << setw(20) << "Образец / длина" << " | "
+             << right << setw(13) << "Линейный" << " | "
+             << setw(13) << "КМП" << " | "
+             << setw(13) << "Бойер-Мур" << " | "
+             << "Быстрее в этом тесте" << '\n';
+
+        for (int p = 0; p < static_cast<int>(patterns.size()); ++p) {
+            const string& currentPattern = patterns[p];
+
+            int repetitions = 200000 /
+                (static_cast<int>(testText.length()) +
+                 static_cast<int>(currentPattern.length()) + 1);
+            if (repetitions < 3) repetitions = 3;
+            if (repetitions > 200) repetitions = 200;
+
+            double linearTime = measureAverageMicroseconds(
+                linearSearchAll, testText, currentPattern, repetitions);
+            double kmpTime = measureAverageMicroseconds(
+                kmpSearchAll, testText, currentPattern, repetitions);
+            double boyerMooreTime = measureAverageMicroseconds(
+                boyerMooreSearchAll, testText, currentPattern, repetitions);
+
+            string label = "\"" + currentPattern + "\" / " +
+                           to_string(currentPattern.length());
+
+            string fastestAlgorithm = "Линейный";
+            double fastestTime = linearTime;
+            if (kmpTime < fastestTime) {
+                fastestTime = kmpTime;
+                fastestAlgorithm = "КМП";
+            }
+            if (boyerMooreTime < fastestTime) {
+                fastestAlgorithm = "Бойер-Мур";
+            }
+
+            cout << left << setw(20) << label << " | "
+                 << right << setw(13) << fixed << setprecision(3) << linearTime << " | "
+                 << setw(13) << kmpTime << " | "
+                 << setw(13) << boyerMooreTime << " | "
+                 << fastestAlgorithm << '\n';
+        }
+    }
+
+    cout << "\nВывод: для каждого размера текста и образца программа показывает "
+            "алгоритм с наименьшим измеренным средним временем.\n";
+    cout << "Единственного победителя для всех случаев нет: результат зависит "
+            "от текста, образца и среды выполнения. Для коротких строк время "
+            "подготовки таблиц КМП и Бойера-Мура может быть заметно относительно "
+            "самого поиска.\n";
+}
+
+// ------------------------------------------------------------
+// 12. Индивидуальное задание: Longest Common Prefix
+// ------------------------------------------------------------
+
+string longestCommonPrefix(const vector<string>& words) {
+    if (words.size() == 0) {
+        return "";
+    }
+
+    string prefix = words[0];
+
+    for (int i = 1; i < static_cast<int>(words.size()); ++i) {
+        int j = 0;
+        int limit = static_cast<int>(prefix.length());
+        if (static_cast<int>(words[i].length()) < limit) {
+            limit = static_cast<int>(words[i].length());
+        }
+
+        while (j < limit && prefix[j] == words[i][j]) {
+            ++j;
+        }
+
+        // Оставляем только совпавшую часть префикса.
+        string shorterPrefix;
+        for (int k = 0; k < j; ++k) {
+            shorterPrefix += prefix[k];
+        }
+        prefix = shorterPrefix;
+
+        if (prefix.length() == 0) {
+            break;
+        }
+    }
+
+    return prefix;
+}
+
+// ------------------------------------------------------------
+// 13. Главная функция
+// ------------------------------------------------------------
+
+// Читает числовой пункт меню вручную и повторяет запрос,
+// пока пользователь не введёт допустимое целое число.
+// Возвращает false только при завершении входного потока (например, Ctrl+D/Ctrl+Z).
+bool readMenuChoice(int& choice,
+                    int minimum,
+                    int maximum,
+                    const string& prompt) {
+    string line;
+
+    while (true) {
+        cout << prompt;
+
+        if (!getline(cin, line)) {
+            return false;
+        }
+
+        int position = 0;
+
+        // Пропускаем пробелы в начале строки.
+        while (position < static_cast<int>(line.length()) &&
+               isSpaceChar(line[position])) {
+            ++position;
+        }
+
+        bool hasDigit = false;
+        bool tooLarge = false;
+        int value = 0;
+
+        // Считываем число посимвольно и заранее проверяем переполнение.
+        while (position < static_cast<int>(line.length()) &&
+               isDigitChar(line[position])) {
+            hasDigit = true;
+            int digit = line[position] - '0';
+
+            if (value > maximum / 10 ||
+                (value == maximum / 10 && digit > maximum % 10)) {
+                tooLarge = true;
+            } else if (!tooLarge) {
+                value = value * 10 + digit;
+            }
+
+            ++position;
+        }
+
+        // Разрешаем пробелы после числа, но не посторонние символы.
+        while (position < static_cast<int>(line.length()) &&
+               isSpaceChar(line[position])) {
+            ++position;
+        }
+
+        if (hasDigit && !tooLarge &&
+            position == static_cast<int>(line.length()) &&
+            value >= minimum && value <= maximum) {
+            choice = value;
+            return true;
+        }
+
+        cout << "Ошибка ввода. Введите целое число от "
+             << minimum << " до " << maximum << ".\n";
+    }
+}
+
+// ------------------------------------------------------------
+// 13. Главная функция
+// ------------------------------------------------------------
+
+// ------------------------------------------------------------
+// 14. Вспомогательные функции для меню разделов
+// ------------------------------------------------------------
+
+bool readSearchPattern(string& pattern) {
+    while (true) {
+        cout << "Введите подстроку для поиска (с учётом регистра): ";
+
+        if (!getline(cin, pattern)) {
+            return false;
+        }
+
+        if (pattern.length() == 0) {
+            cout << "Образец не должен быть пустым. Попробуйте ещё раз.\n";
+        } else {
+            return true;
+        }
+    }
+}
+
+void showProcessedText(const string& editedText,
+                       const vector<string>& words) {
+    cout << "\n========== ОБРАБОТКА ИСХОДНОГО ТЕКСТА ==========\n";
+    cout << "Обработанный текст: " << editedText << '\n';
+    cout << "Количество слов: " << words.size() << '\n';
+    cout << "Слова после ручного разбиения: ";
+    printWords(words);
+}
+
+void runSubstringSearch(const string& text, const string& pattern) {
+    cout << "\n========== ПОИСК ПОДСТРОКИ ==========\n";
+    cout << "Исходный обработанный текст: " << text << '\n';
+    cout << "Искомая подстрока: " << pattern << '\n';
+
+    vector<int> linearPositions = linearSearchAll(text, pattern);
+    vector<int> kmpPositions = kmpSearchAll(text, pattern);
+    vector<int> boyerMoorePositions = boyerMooreSearchAll(text, pattern);
+
+    cout << "\nЛинейный поиск: ";
+    printPositions(linearPositions);
+    cout << '\n';
+
+    cout << "КМП: ";
+    printPositions(kmpPositions);
+    cout << '\n';
+
+    cout << "Бойер—Мур: ";
+    printPositions(boyerMoorePositions);
+    cout << '\n';
+
+    if (vectorsAreEqual(linearPositions, kmpPositions) &&
+        vectorsAreEqual(linearPositions, boyerMoorePositions)) {
+        cout << "Проверка пройдена: все три алгоритма выдали одинаковые позиции.\n";
+    } else {
+        cout << "ВНИМАНИЕ: результаты алгоритмов различаются. Нужно проверить реализацию.\n";
+    }
+}
+
+void runIndividualTask(const vector<string>& words) {
+    cout << "\n========== ИНДИВИДУАЛЬНОЕ ЗАДАНИЕ ==========\n";
+    cout << "Longest Common Prefix — самый длинный общий префикс всех слов.\n";
+
+    string commonPrefix = longestCommonPrefix(words);
+
+    if (commonPrefix.length() == 0) {
+        cout << "Общего непустого префикса нет.\n";
+    } else {
+        cout << "Самый длинный общий префикс: \"" << commonPrefix << "\"\n";
+    }
+}
+
+// ------------------------------------------------------------
+// 15. Главная функция
+// ------------------------------------------------------------
+
+int main() {
+    setlocale(LC_ALL, "");
+
+    cout << "===============================================\n";
+    cout << "     ЛАБОРАТОРНАЯ РАБОТА: ОБРАБОТКА СТРОК\n";
+    cout << "===============================================\n";
+
+    // Внешний цикл позволяет вводить новые последовательности.
+    while (true) {
+        cout << "\nВыберите способ ввода последовательности:\n";
+        cout << "1 — с клавиатуры\n";
+        cout << "2 — из файла\n";
+        cout << "0 — выход из программы\n";
+
+        int inputChoice;
+        if (!readMenuChoice(inputChoice, 0, 2, "Ваш выбор: ")) {
+            cout << "\nВвод завершён. Программа закрывается.\n";
+            break;
+        }
+
+        if (inputChoice == 0) {
+            cout << "Программа завершает работу по вашему запросу.\n";
+            break;
+        }
+
+        string sourceText;
+        string editedText;
+        vector<string> words;
+        string errorMessage;
+        bool inputAccepted = false;
+        bool returnToInputMenu = false;
+        bool exitRequested = false;
+
+        // Повторяем ввод, пока последовательность не станет корректной.
+        while (!inputAccepted && !returnToInputMenu && !exitRequested) {
+            sourceText.clear();
+            editedText.clear();
+            words.clear();
+            errorMessage.clear();
+            bool sourceWasRead = true;
+
+            if (inputChoice == 1) {
+                sourceText = readFromKeyboard();
+
+                if (cin.eof()) {
+                    cout << "\nВвод завершён. Программа закрывается.\n";
+                    exitRequested = true;
+                    break;
+                }
+            } else {
+                if (!readFromFile(sourceText)) {
+                    sourceWasRead = false;
+                }
+            }
+
+            if (sourceWasRead &&
+                normalizeText(sourceText, editedText, words, errorMessage)) {
+                inputAccepted = true;
+                cout << "\nСтрока успешно принята и обработана.\n";
+            } else if (sourceWasRead) {
+                cout << "\nОшибка входных данных: " << errorMessage << '\n';
+            }
+
+            if (inputAccepted) {
+                break;
+            }
+
+            cout << "\nЧто вы хотите сделать дальше?\n";
+            cout << "1 — повторить ввод тем же способом\n";
+            cout << "2 — выбрать другой способ ввода\n";
+            cout << "0 — выйти из программы\n";
+
+            int nextAction;
+            if (!readMenuChoice(nextAction, 0, 2, "Ваш выбор: ")) {
+                cout << "\nВвод завершён. Программа закрывается.\n";
+                exitRequested = true;
+                break;
+            }
+
+            if (nextAction == 0) {
+                exitRequested = true;
+            } else if (nextAction == 2) {
+                returnToInputMenu = true;
+            }
+            // При выборе 1 цикл повторяется и снова запрашивает строку.
+        }
+
+        if (exitRequested) {
+            break;
+        }
+
+        if (returnToInputMenu || !inputAccepted) {
+            continue;
+        }
+
+        // Первый раздел выполняется автоматически сразу после
+        // успешного ввода: показываем обработанный текст и список слов.
+        showProcessedText(editedText, words);
+
+        // После этого пользователь сам выбирает остальные разделы.
+        // Пункт 1 оставлен в меню, чтобы при необходимости повторно
+        // посмотреть результат обработки.
+        bool chooseNewSequence = false;
+        while (!chooseNewSequence && !exitRequested) {
+            cout << "\n=================================================\n";
+            cout << "             МЕНЮ РАЗДЕЛОВ ЛАБОРАТОРНОЙ\n";
+            cout << "=================================================\n";
+            cout << "1 — повторно показать обработку текста и разбиение на слова\n";
+            cout << "2 — задания на выборку слов (6 заданий)\n";
+            cout << "3 — задания на преобразование слов (7 заданий)\n";
+            cout << "4 — поиск подстроки (линейный, КМП, Бойер—Мур)\n";
+            cout << "5 — сравнение скорости трёх алгоритмов поиска\n";
+            cout << "6 — индивидуальное задание: Longest Common Prefix\n";
+            cout << "7 — выполнить и показать ВСЕ разделы подряд\n";
+            cout << "8 — ввести другую последовательность\n";
+            cout << "0 — выход из программы\n";
+
+            int sectionChoice;
+            if (!readMenuChoice(sectionChoice, 0, 8, "Выберите раздел: ")) {
+                cout << "\nВвод завершён. Программа закрывается.\n";
+                exitRequested = true;
+                break;
+            }
+
+            if (sectionChoice == 0) {
+                exitRequested = true;
+            } else if (sectionChoice == 1) {
+                showProcessedText(editedText, words);
+            } else if (sectionChoice == 2) {
+                runSelectionTasks(words);
+            } else if (sectionChoice == 3) {
+                runTransformationTasks(words);
+            } else if (sectionChoice == 4) {
+                string pattern;
+                if (!readSearchPattern(pattern)) {
+                    cout << "\nВвод завершён. Программа закрывается.\n";
+                    exitRequested = true;
+                } else {
+                    runSubstringSearch(editedText, pattern);
+                }
+            } else if (sectionChoice == 5) {
+                string pattern;
+                if (!readSearchPattern(pattern)) {
+                    cout << "\nВвод завершён. Программа закрывается.\n";
+                    exitRequested = true;
+                } else {
+                    runBenchmark(editedText, pattern);
+                }
+            } else if (sectionChoice == 6) {
+                runIndividualTask(words);
+            } else if (sectionChoice == 7) {
+                showProcessedText(editedText, words);
+                runSelectionTasks(words);
+                runTransformationTasks(words);
+
+                string pattern;
+                if (!readSearchPattern(pattern)) {
+                    cout << "\nВвод завершён. Программа закрывается.\n";
+                    exitRequested = true;
+                } else {
+                    runSubstringSearch(editedText, pattern);
+                    runBenchmark(editedText, pattern);
+                    runIndividualTask(words);
+                }
+            } else if (sectionChoice == 8) {
+                chooseNewSequence = true;
+            }
+        }
+
+        if (exitRequested) {
+            break;
+        }
+
+        if (chooseNewSequence) {
+            continue;
+        }
+    }
+
+    cout << "\nРабота программы завершена.\n";
+    return 0;
+}
